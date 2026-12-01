@@ -2431,6 +2431,11 @@ static void notePages(struct GBA* gba, int y, uint64_t pages) {
 	while (moved) {
 		int page = __builtin_ctzll(moved);
 		moved &= moved - 1;
+		// A line can name pages past VRAM's 48: 256-colour tiles numbered high above the last tile base
+		// (0xC000 + 0x3FF * 64 is page 55). No store changes those, so no line is listed under them.
+		if (page >= (int) (sizeof(renderer->pageLines) / sizeof(renderer->pageLines[0]))) {
+			break;
+		}
 		renderer->pageLines[page][y >> 5] ^= 1U << (y & 0x1F);
 	}
 }
