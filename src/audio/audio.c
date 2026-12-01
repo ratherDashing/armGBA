@@ -93,7 +93,11 @@ void audioWriteSoundcntX(struct GBA* gba, uint16_t value) {
 	timerReplan(gba, timingCurrentTime(gba));
 	// The thread makes this whole call itself, tone registers cleared and all.
 	audioThreadLog(gba, AUDIO_LOG_CNT_X, 0, value, timingCurrentTime(gba), 0);
-	audioThreadQuiet += gba == audioThreaded;
+	// Only the emulation thread's call counts: the sound thread makes this call too, on its copy, and
+	// adding 0 there would still store the count, over a change the emulation thread made meanwhile.
+	if (gba == audioThreaded) {
+		++audioThreadQuiet;
+	}
 	audio->enable = (value >> 7) & 1;
 	psgWriteNr52(gba, value);
 	if (!audio->enable) {
@@ -108,7 +112,9 @@ void audioWriteSoundcntX(struct GBA* gba, uint16_t value) {
 		audio->volumeChB = 0;
 		gba->io[IO(REG_SOUNDCNT_HI)] &= 0xFF00;
 	}
-	audioThreadQuiet -= gba == audioThreaded;
+	if (gba == audioThreaded) {
+		--audioThreadQuiet;
+	}
 }
 
 // Sets the bias, which also sets the rate samples are made at.
