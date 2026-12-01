@@ -1,12 +1,15 @@
 # armGBA-3DS
 
 armGBA on the New Nintendo 3DS: Game Boy Advance games on armGBA's own core, with its recompiler
-rebuilt for the 3DS's ARM11, and Game Boy and Game Boy Color games on Gambatte, as in the libretro
+rebuilt for the 3DS's ARM11, and Game Boy and Game Boy Color games on armGB, armGBA's own Game Boy core, as in the libretro
 core. It's a standalone app (a `.cia` for the HOME Menu, or a `.3dsx` for the Homebrew Launcher)
 with a small frontend of its own: the game on the top screen, the menu on the bottom one.
 
-> **Status: 1.0.1.** The core is upstream armGBA 2.0's with one change of the port's on top (a
-> sleeping drawing thread woken at a frame's start again, offered upstream); the rest of the port is this folder. Releases up to 0.0.6 were played on a New 3DS (Mario Kart: Super Circuit, Advance Wars,
+> **Status: 1.0.1, with upstream armGBA 2.1.1 merged since.** The 1.0.1 release has upstream armGBA 2.0's core with
+> one change of the port's on top (a sleeping drawing thread woken at a frame's start again, since taken upstream).
+> This branch now has armGBA 2.1.1's core unchanged, so Game Boy and Game Boy Color games run on armGB instead of
+> Gambatte; that has only run in Azahar (Pokemon Crystal and Mario Kart: Super Circuit), not on a console, and is
+> not released. The rest of the port is this folder. Releases up to 0.0.6 were played on a New 3DS (Mario Kart: Super Circuit, Advance Wars,
 > Yoshi's Island, and Pokemon Emerald inside PokeDaisy). 1.0 was played on a New 3DS inside PokeDaisy
 > (Pokemon Emerald), which showed the wait 1.0.1 takes back out; armGBA-3DS itself at 1.0 or 1.0.1 has
 > not been on a console: it was checked against the desktop build frame by frame and run in the
@@ -225,7 +228,7 @@ In Azahar 2126.2:
 | --- | --- |
 | Recompiler against the interpreter: Pokémon Emerald, 1500 frames through the intro with button presses, 5 screenshots | All 5 frames identical, pixel for pixel |
 | Pokémon Emerald, Golden Sun, Metroid Fusion, Mario Kart: Super Circuit, Advance Wars (`.zip`) | Boot and play into the game; screenshots correct |
-| Pokémon Crystal (`.7z`, Game Boy Color on Gambatte) | Runs, 160x144 scaled to fit |
+| Pokémon Crystal (`.7z`, Game Boy Color on armGB) | Runs, 160x144 scaled to fit |
 | Save states: save, then load in a later run | Works (Golden Sun, from the installed CIA) |
 | Battery save, the whole way: Pokémon Emerald new game, saved in the game, app closed, started again with no save state | The `.srm` (128 KiB flash) is written, read back, and the title shows CONTINUE; it loads into the house where it was saved |
 | Past 128 seconds of play | Runs (it hung before `-fwrapv`) |
@@ -257,7 +260,9 @@ In Azahar 2126.2:
 
 armGBA is Magnominus's ([MagnominusGit/armGBA](https://github.com/MagnominusGit/armGBA)); see the
 main README's Credits. This port was written by Anthropic's Claude (through Claude Code) at the
-direction of the fork's owner, who tested it on a New 3DS. Like armGBA it is under the Mozilla
-Public License 2.0. The frontend uses libctru, citro3d and citro2d (devkitPro, zlib licence) and
+direction of the fork's owner, who tested it on a New 3DS. Its own files (this folder) are
+under the Mozilla Public License 2.0, as armGBA's Game Boy Advance core is; the app as built links armGB, so
+like armGBA since 2.1 it is distributed under the GNU General Public License, version 2 or later (see the main
+README's License). The frontend uses libctru, citro3d and citro2d (devkitPro, zlib licence) and
 zlib. Thanks to [MW3DS](https://github.com/3ds-conspiracy/mw3ds) for showing how to test a 3DS app
 in Azahar.

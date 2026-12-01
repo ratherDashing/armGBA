@@ -6,7 +6,7 @@
 #ifndef ARMGBA_LIBRETRO_GB_H
 #define ARMGBA_LIBRETRO_GB_H
 
-// The libretro core's Game Boy and Game Boy Color side (gb-gambatte.cpp).
+// The libretro core's Game Boy and Game Boy Color side (gb-armgb.c).
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -154,6 +154,9 @@ uint32_t libretroGbBootCrc(void);
 // Runs a frame with the pressed buttons as KEYINPUT bits. Returns the picture in XRGB8888 and the
 // stereo samples.
 const uint32_t* libretroGbRunFrame(uint16_t keys, const int16_t** samples, size_t* frames);
+// Whether the next frames' pictures will be shown: when not (Frame Skip, a frame run again), they
+// aren't drawn.
+void libretroGbSetDrawn(bool drawn);
 void* libretroGbSaveRam(size_t* size);
 // An MBC3 or HuC3 cartridge's clock, which the frontend keeps as the .rtc file; NULL for other
 // cartridges.
@@ -192,7 +195,7 @@ void libretroGbSetCpuClock(unsigned quarters, bool loaded);
 // Whether a console is still running its boot ROM.
 bool libretroGbBooting(void);
 size_t libretroGbStateSize(void);
-// States for rollback and run-ahead save the whole machine exactly; others, in gambatte's format.
+// States for rollback and run-ahead save the whole machine exactly, as every state does.
 void libretroGbExactStates(bool exact);
 // States for netplay leave out what each device sets for itself, such as the output capacitor's
 // charge, which the Game Boy Audio Filter and GBA Audio Output shape, so every player's match.

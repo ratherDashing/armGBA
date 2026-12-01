@@ -42,7 +42,6 @@ ARCH     := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 COMMON   := -g -Wall -fwrapv -flto -fomit-frame-pointer -ffunction-sections -mword-relocations $(ARCH) \
             -D__3DS__ -include $(CURDIR)/source/compat.h -I$(CTRULIB)/include -I$(PORTLIBS)/include
 CFLAGS   := $(COMMON) -std=gnu11
-CXXFLAGS := $(COMMON) -std=gnu++11 -fno-exceptions -fno-rtti
 ASFLAGS  := -g $(ARCH)
 LDFLAGS  := -specs=3dsx.specs -g -O3 -fwrapv -flto=auto -mword-relocations $(ARCH) -Wl,-Map,$(BUILD)/$(TARGET).map -Wl,--gc-sections
 LIBS     := -L$(CTRULIB)/lib -L$(PORTLIBS)/lib -lcitro2d -lcitro3d -lctru -lz -lm
@@ -60,26 +59,26 @@ endif
 CORE_SRC := $(addprefix $(ROOT)/src/,$(CORE))
 
 LIBRETRO_SRC := $(addprefix $(ROOT)/libretro/,libretro.c clock.c lcd.c options.c saves.c dolphin.c link.c games.c \
-                cht.c gbacheats.c savefiles.c patch.c dmg07.c ereader.c printer.c printout.c workers.c gb-gambatte.cpp) \
+                cht.c gbacheats.c savefiles.c patch.c dmg07.c ereader.c printer.c printout.c workers.c gb-armgb.c) \
                 $(wildcard $(ROOT)/libretro/megaduck/*.c)
-GAMBATTE_SRC := $(filter-out %/file_zip.cpp %/cinterface.cpp,$(shell find $(ROOT)/gambatte/libgambatte/src -name '*.cpp' -not -path '*/unzip/*'))
+# armGB, the Game Boy and Game Boy Color core, as CMakeLists.txt builds it
+ARMGB_SRC    := $(wildcard $(ROOT)/src/gb/*.c)
 ARCHIVE_SRC  := $(shell find $(ROOT)/libretro/deps/libretro-common $(ROOT)/libretro/deps/7zip -name '*.c')
 FRONTEND_SRC := $(wildcard source/*.c) $(wildcard source/*.s)
 
 objs = $(patsubst $(ROOT)/%,$(BUILD)/%.o,$(patsubst source/%,$(BUILD)/frontend/%.o,$(1)))
 CORE_OBJ     := $(call objs,$(CORE_SRC))
 LIBRETRO_OBJ := $(call objs,$(LIBRETRO_SRC))
-GAMBATTE_OBJ := $(call objs,$(GAMBATTE_SRC))
+ARMGB_OBJ    := $(call objs,$(ARMGB_SRC))
 ARCHIVE_OBJ  := $(call objs,$(ARCHIVE_SRC))
 FRONTEND_OBJ := $(call objs,$(FRONTEND_SRC))
-OBJ := $(CORE_OBJ) $(LIBRETRO_OBJ) $(GAMBATTE_OBJ) $(ARCHIVE_OBJ) $(FRONTEND_OBJ)
+OBJ := $(CORE_OBJ) $(LIBRETRO_OBJ) $(ARMGB_OBJ) $(ARCHIVE_OBJ) $(FRONTEND_OBJ)
 
 ARCHIVE_INC := -I$(ROOT)/libretro/deps/libretro-common/include -I$(ROOT)/libretro/deps
-GAMBATTE_INC := -I$(ROOT)/gambatte/libgambatte/include -I$(ROOT)/gambatte/libgambatte/src -I$(ROOT)/gambatte/common -DHAVE_STDINT_H
 
 $(CORE_OBJ):     EXTRA := -O3 -Wextra -Wno-unused-parameter -I$(ROOT)/src
-$(LIBRETRO_OBJ): EXTRA := -O2 -I$(ROOT)/src -I$(ROOT)/libretro/deps/libretro-common/include $(GAMBATTE_INC)
-$(GAMBATTE_OBJ): EXTRA := -O2 -w $(GAMBATTE_INC)
+$(LIBRETRO_OBJ): EXTRA := -O2 -I$(ROOT)/src -I$(ROOT)/libretro/deps/libretro-common/include -I$(ROOT)/src/gb
+$(ARMGB_OBJ):    EXTRA := -O3 -I$(ROOT)/src/gb
 $(ARCHIVE_OBJ):  EXTRA := -O2 -w $(ARCHIVE_INC) -DHAVE_ZLIB -DHAVE_7ZIP
 $(FRONTEND_OBJ): EXTRA := -O2 -Wextra -Wno-unused-parameter -I$(ROOT)/libretro -I$(ROOT)/src $(ARCHIVE_INC) \
                           -DARMGBA_3DS_VERSION='"$(VERSION)"' $(if $(LOG_URL),-DARMGBA_LOG_URL='"$(LOG_URL)"')
@@ -91,11 +90,6 @@ $(BUILD)/%.c.o: $(ROOT)/%.c
 	@mkdir -p $(dir $@)
 	@echo $(notdir $<)
 	@$(CC) -MMD -MP $(CFLAGS) $(EXTRA) -c $< -o $@
-
-$(BUILD)/%.cpp.o: $(ROOT)/%.cpp
-	@mkdir -p $(dir $@)
-	@echo $(notdir $<)
-	@$(CXX) -MMD -MP $(CXXFLAGS) $(EXTRA) -c $< -o $@
 
 $(BUILD)/frontend/%.c.o: source/%.c
 	@mkdir -p $(dir $@)
@@ -109,7 +103,7 @@ $(BUILD)/frontend/%.s.o: source/%.s
 
 $(TARGET).elf: $(OBJ)
 	@echo linking $@
-	@$(CXX) $(LDFLAGS) $(OBJ) $(LIBS) -o $@
+	@$(CC) $(LDFLAGS) $(OBJ) $(LIBS) -o $@
 
 $(TARGET).smdh: icon.png
 	@smdhtool --create "$(APP_TITLE)" "$(APP_DESCRIPTION)" "$(APP_AUTHOR)" icon.png $@

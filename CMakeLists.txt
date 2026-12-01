@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.13)
-project(armGBA C CXX)
+project(armGBA C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
@@ -96,6 +96,27 @@ if(ipo)
 endif()
 target_include_directories(armgba PUBLIC src)
 
+# armGB, the Game Boy and Game Boy Color
+file(GLOB ARMGB_SOURCES src/gb/*.c)
+add_library(armgb STATIC ${ARMGB_SOURCES})
+set_target_properties(armgb PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(armgb PRIVATE -O3)
+if(ipo)
+	set_property(TARGET armgb PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+endif()
+target_include_directories(armgb PUBLIC src/gb)
+
+# armGB's SIMD drawing against its plain loop
+add_executable(gbsimd EXCLUDE_FROM_ALL tests/gbsimd.c)
+target_link_libraries(gbsimd armgb)
+
+# Runs a Game Boy test ROM and reports what it says
+add_executable(gbrun EXCLUDE_FROM_ALL tests/gbrun.c)
+target_link_libraries(gbrun armgb)
+# Compares armGB's pictures with another core's, run as a black box through libretro
+add_executable(gbcmp EXCLUDE_FROM_ALL tests/gbcmp.c)
+target_link_libraries(gbcmp armgb ${CMAKE_DL_LIBS} m)
+
 # The table-driven CPU against the exact one, an instruction at a time
 add_executable(leancmp EXCLUDE_FROM_ALL tests/leancmp.c)
 target_link_libraries(leancmp armgba m pthread z)
@@ -121,16 +142,6 @@ if(MGBA_DIR AND MGBA_LIB)
 	target_link_libraries(bench armgba game-mgba ${MGBA_LIB} m pthread z)
 endif()
 
-# Game Boy and Game Boy Color in the libretro core: Gambatte-Speedrun's core (gambatte/, GPL-2.0), which
-# makes the core as a whole GPL-2.0
-file(GLOB_RECURSE GAMBATTE_SOURCES gambatte/libgambatte/src/*.cpp)
-list(FILTER GAMBATTE_SOURCES EXCLUDE REGEX "/(file_zip|cinterface)\\.cpp$|/unzip/")
-add_library(gambatte STATIC ${GAMBATTE_SOURCES})
-target_include_directories(gambatte PUBLIC gambatte/libgambatte/include PRIVATE gambatte/libgambatte/src gambatte/common)
-target_compile_definitions(gambatte PUBLIC HAVE_STDINT_H)
-target_compile_options(gambatte PRIVATE -w -O2 -fno-exceptions -fno-rtti)
-set_target_properties(gambatte PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_STANDARD 11)
-
 # The libretro core
 # RetroArch's archive reading (libretro/deps), for player 2's game in a .zip or .7z.
 file(GLOB_RECURSE ARCHIVE_SOURCES libretro/deps/libretro-common/*.c libretro/deps/7zip/*.c)
@@ -140,7 +151,7 @@ target_compile_definitions(retro-archive PRIVATE HAVE_ZLIB HAVE_7ZIP)
 target_compile_options(retro-archive PRIVATE -w -O2)
 set_target_properties(retro-archive PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(LIBRETRO_SOURCES libretro/libretro.c libretro/clock.c libretro/lcd.c libretro/options.c libretro/saves.c libretro/dolphin.c libretro/link.c libretro/games.c libretro/cht.c libretro/gbacheats.c libretro/savefiles.c libretro/patch.c libretro/dmg07.c libretro/ereader.c libretro/printer.c libretro/printout.c libretro/workers.c libretro/gb-gambatte.cpp
+set(LIBRETRO_SOURCES libretro/libretro.c libretro/clock.c libretro/lcd.c libretro/options.c libretro/saves.c libretro/dolphin.c libretro/link.c libretro/games.c libretro/cht.c libretro/gbacheats.c libretro/savefiles.c libretro/patch.c libretro/dmg07.c libretro/ereader.c libretro/printer.c libretro/printout.c libretro/workers.c libretro/gb-armgb.c
 	libretro/megaduck/laptop.c libretro/megaduck/megaduck_laptop.c libretro/megaduck/megaduck_laptop_init.c libretro/megaduck/megaduck_laptop_keyboard.c
 	libretro/megaduck/megaduck_laptop_printer.c libretro/megaduck/megaduck_laptop_rtc.c libretro/megaduck/megaduck_laptop_speech.c
 	libretro/megaduck/megaduck_laptop_buffer_receive.c libretro/megaduck/megaduck_laptop_buffer_send.c)
@@ -149,11 +160,18 @@ add_library(armgba_libretro SHARED ${LIBRETRO_SOURCES})
 if(ANDROID)
 	set_target_properties(armgba_libretro PROPERTIES OUTPUT_NAME armgba_libretro_android)
 endif()
-target_link_libraries(armgba_libretro armgba gambatte retro-archive m z)
+target_link_libraries(armgba_libretro armgba armgb retro-archive m z)
 # A toolchain file may leave C++ without an optimisation level
 target_compile_options(armgba_libretro PRIVATE -O2)
 set_target_properties(armgba_libretro PROPERTIES PREFIX "")
 target_link_options(armgba_libretro PRIVATE -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libretro/link.T -Wl,--no-undefined)
+
+# Generated ROM/patch fixtures exercise the public loading API, including in-memory frontends.
+if(UNIX AND NOT ANDROID)
+	add_executable(patchload EXCLUDE_FROM_ALL tests/patchload.c)
+	target_include_directories(patchload PRIVATE libretro)
+	target_link_libraries(patchload armgba_libretro z)
+endif()
 
 # armgba, the standalone app: Armulators' (armulators/app) with the core linked in, named by
 # app.cmake, with the Game Boy screens' LCD effects and netplay rules from app/.
@@ -163,5 +181,16 @@ if(ARMGBA_SDL)
 	file(GLOB HOOK_SOURCES app/*.c)
 	armulators_app(armgba-sdl DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
 		SOURCES ${LIBRETRO_SOURCES} ${HOOK_SOURCES} INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
-		LIBS armgba gambatte ARCHIVE retro-archive)
+		LIBS armgba armgb ARCHIVE retro-archive)
+endif()
+
+# gbsync: armGB against SameBoy, an instruction at a time: -DSAMEBOY_DIR=<SameBoy source tree>
+if(SAMEBOY_DIR)
+	file(GLOB SAMEBOY_SOURCES ${SAMEBOY_DIR}/Core/*.c)
+	add_library(sameboy-oracle STATIC EXCLUDE_FROM_ALL ${SAMEBOY_SOURCES} tests/gbsync-sameboy.c)
+	target_include_directories(sameboy-oracle PRIVATE ${SAMEBOY_DIR})
+	target_compile_definitions(sameboy-oracle PRIVATE GB_INTERNAL _GNU_SOURCE GB_VERSION="1.0.4")
+	target_compile_options(sameboy-oracle PRIVATE -w)
+	add_executable(gbsync EXCLUDE_FROM_ALL tests/gbsync.c)
+	target_link_libraries(gbsync armgb sameboy-oracle m)
 endif()

@@ -5,7 +5,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // The libretro core. Game Boy Advance games run on armGBA; Game Boy and Game Boy Color games run on
-// the Gambatte core in gambatte/.
+// armGB (src/gb).
 
 #include "libretro.h"
 #include "core.h"
@@ -98,6 +98,8 @@ static struct {
 static retro_set_rumble_state_t setRumble;
 static bool rumbling;
 int threadedVideo;
+// Threaded Video off draws a frame's lines together, from the same log, on this thread.
+static bool batchedVideo;
 static bool threadedAudio;
 int videoThreads = 1;
 // Color correction: each RGB565 color, green's low bit ignored, to its corrected color.
@@ -501,7 +503,7 @@ unsigned retro_api_version(void) {
 void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "armGBA";
-	info->library_version = "2.0";
+	info->library_version = "2.1.1";
 	info->valid_extensions = "gba|bin|gb|gbc|gb2|gba2|duck|md0|md1|md2|md20s|md25s";
 	info->need_fullpath = false;
 	info->block_extract = false;
@@ -1033,15 +1035,18 @@ static void readOptions(void) {
 	// Linked consoles run in turns, which a render thread would only slow, and HD Affine Backgrounds
 	// are drawn on this thread.
 	threaded = gbaTogether || hdChosen > 1 ? THREADED_OFF : threaded;
+	// Linked consoles and HD Affine Backgrounds draw each line here as it comes.
+	bool const batched = !threaded && !gbaTogether && hdChosen < 2 && optionIs("armgba_batched_drawing", "enabled");
 	int const threads = optionIs("armgba_video_threads", "2") ? 2 : 1;
-	if (gba && (threaded != threadedVideo || (threaded && threads != videoThreads))) {
+	if (gba && (threaded != threadedVideo || batched != batchedVideo || (threaded && threads != videoThreads))) {
 		renderThreadStop(gba);
 		unhookLayers();
-		if (threaded) {
-			renderThreadStart(gba, threaded == THREADED_LATE, threads == 2);
+		if (threaded || batched) {
+			renderThreadStart(gba, threaded == THREADED_LATE, threads == 2, batched);
 		}
 	}
 	threadedVideo = threaded;
+	batchedVideo = batched;
 	// The same goes for a sound thread, which serves one console.
 	bool const audioThread = !gbaTogether && optionIs("armgba_threaded_audio", "enabled");
 	if (gba && audioThread != threadedAudio) {
@@ -1525,9 +1530,10 @@ static bool startOtherAdvances(int count, const void* const data[], const size_t
 			return false;
 		}
 	}
-	if (threadedVideo) {
+	if (threadedVideo || batchedVideo) {
 		renderThreadStop(gba);
 		threadedVideo = 0;
+		batchedVideo = false;
 	}
 	audioThreadStop(gba);
 	threadedAudio = false;
@@ -1562,15 +1568,46 @@ static void stopOtherAdvances(void) {
 	attachPorts();
 }
 
-// A game the core reads itself, patched as RetroArch patches the games it reads (patch.h).
-static void* readPatched(const char* path, size_t* size) {
-	void* data = gameRead(path, size);
+static void patchRead(const char* path, void** data, size_t* size) {
 	char name[256];
-	if (data && patchGame(path, &data, size, name, sizeof(name)) < 0) {
+	if (*data && patchGame(path, data, size, name, sizeof(name)) < 0) {
 		char message[320];
 		snprintf(message, sizeof(message), "armGBA: %.250s doesn't fit this game, which runs unpatched", name);
 		showMessage(message);
 	}
+}
+
+// A game the core reads itself, patched as RetroArch patches the games it reads (patch.h).
+static void* readPatched(const char* path, size_t* size) {
+	void* data = gameRead(path, size);
+	patchRead(path, &data, size);
+	return data;
+}
+
+// Some frontends pass unpatched bytes, others apply patches before loading the core.
+// Only patch bytes that still match the source file; preserve frontend-processed content.
+// Without a readable source, use a private copy of the supplied bytes. Never modify or
+// free the frontend's buffer: patchGame owns and may replace the buffer it receives.
+static void* patchProvided(const struct retro_game_info* game, size_t* size) {
+	if (!game->data || !game->size || !game->path || !*game->path || !patchesBeside(game->path)) {
+		return NULL;
+	}
+	size_t sourceSize = 0;
+	void* data = gameRead(game->path, &sourceSize);
+	if (data && (sourceSize != game->size || memcmp(data, game->data, game->size))) {
+		free(data);
+		return NULL;
+	}
+	if (!data) {
+		data = malloc(game->size);
+		if (!data) {
+			showMessage("armGBA: not enough memory to apply patches; game runs unpatched");
+			return NULL;
+		}
+		memcpy(data, game->data, game->size);
+	}
+	*size = game->size;
+	patchRead(game->path, &data, size);
 	return data;
 }
 
@@ -3540,6 +3577,7 @@ static bool loadAdvance(const struct retro_game_info* game, const struct retro_g
 	}
 	showButtons();
 	threadedVideo = 0;
+	batchedVideo = false;
 	threadedAudio = false;
 	readOptions();
 	readClockOptions(false);
@@ -3617,7 +3655,7 @@ static bool loadNoGame(void) {
 	return loadAdvance(&none, NULL);
 }
 
-bool retro_load_game(const struct retro_game_info* game) {
+static bool loadGame(const struct retro_game_info* game) {
 	readSaveActions(false);
 	readReplayPress(false);
 	controls.replayPressing = 0;
@@ -3656,6 +3694,20 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return loadGameBoy(game, NULL);
 	}
 	return loadAdvance(game, NULL);
+}
+
+bool retro_load_game(const struct retro_game_info* game) {
+	if (!game) {
+		return loadGame(NULL);
+	}
+	struct retro_game_info patched = *game;
+	void* data = patchProvided(game, &patched.size);
+	if (data) {
+		patched.data = data;
+	}
+	bool const loaded = loadGame(&patched);
+	free(data);
+	return loaded;
 }
 
 // The laptop with a cartridge in its slot: the laptop's system ROM (or another MD0 program, its kind
@@ -3697,7 +3749,7 @@ static bool loadMegaDuckLaptop(const struct retro_game_info* system, const struc
 	return loadGameBoy(&game, NULL);
 }
 
-bool retro_load_game_special(unsigned type, const struct retro_game_info* info, size_t count) {
+static bool loadGameSpecial(unsigned type, const struct retro_game_info* info, size_t count) {
 	readSaveActions(false);
 	readReplayPress(false);
 	controls.replayPressing = 0;
@@ -3730,6 +3782,25 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 		return loaded && actionReplayLoaded;
 	}
 	return false;
+}
+
+bool retro_load_game_special(unsigned type, const struct retro_game_info* info, size_t count) {
+	if (!info || count != 2) {
+		return false;
+	}
+	struct retro_game_info patched[2] = { info[0], info[1] };
+	void* data[2];
+	for (int i = 0; i < 2; ++i) {
+		data[i] = patchProvided(&info[i], &patched[i].size);
+		if (data[i]) {
+			patched[i].data = data[i];
+		}
+	}
+	bool const loaded = loadGameSpecial(type, patched, count);
+	for (int i = 0; i < 2; ++i) {
+		free(data[i]);
+	}
+	return loaded;
 }
 
 void retro_unload_game(void) {
@@ -4085,7 +4156,7 @@ static void readSensors(uint16_t keys) {
 }
 
 // Returns whether a held turbo button presses its button this frame: pressed for the first frames
-// of every turbo period, as in gambatte's core.
+// of every turbo period, as in gambatte-libretro.
 static bool turbo(unsigned port, unsigned button, uint8_t* counter) {
 	if (!inputState(port, RETRO_DEVICE_JOYPAD, 0, button)) {
 		*counter = 0;
@@ -5378,6 +5449,9 @@ void retro_run(void) {
 	frameSkipped = skipThisFrame();
 	// One Frame Late shows the frame before, so its lines are still drawn.
 	videoSetDrawSkipped(frameSkipped && threadedVideo != THREADED_LATE);
+	if (gameBoy) {
+		libretroGbSetDrawn(!frameSkipped && !rerunning());
+	}
 	// A new LCD Scale, which in RetroArch fits the room told (readOptions holds a larger one back).
 	if (gridAnnounce) {
 		gridAnnounce = false;
@@ -5403,7 +5477,7 @@ void retro_run(void) {
 // States.
 
 // Save states: the size, then saving and loading. A Game Boy Advance state is the machine's whole
-// state; a Game Boy state is Gambatte's.
+// state; a Game Boy state is armGB's.
 static size_t consolesStateSize(void) {
 	if (gameBoy) {
 		return libretroGbStateSize();
